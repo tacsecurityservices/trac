@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gauteng CIT Tactical Command | Ops Center</title>
+    <!-- CSS Dependencies -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <style>
+        :root {
+            --primary: #ef4444;
+            --bg: #0b0f1a;
+            --card: #161b2a;
+            --text: #f1f5f9;
+            --border: #1e293b;
+            --input-bg: #0b0f1a;
+        }
+
+        .light-mode {
+            --bg: #f8fafc;
+            --card: #ffffff;
+            --text: #0f172a;
+            --border: #e2e8f0;
+            --input-bg: #f1f5f9;
+        }
+
+        body { background-color: var(--bg); color: var(--text); transition: background 0.3s ease, color 0.3s ease; }
+        .card-bg { background-color: var(--card); border: 1px solid var(--border); }
+        .input-bg { background-color: var(--input-bg); border: 1px solid var(--border); color: var(--text); }
+        
+        #map { 
+            height: 600px; 
+            width: 100%; 
+            border-radius: 24px; 
+            z-index: 1; 
+            background: var(--bg); 
+        }
+
+        .stat-card { transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+        .stat-card:hover { transform: translateY(-4px); }
+        
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 10px; }
+        
+        .incident-scroll { max-height: 400px; overflow-y: auto; }
+        
+        @keyframes pulse-red {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+        .pulse { animation: pulse-red 2s infinite; }
+
+        /* Custom Leaflet Controls */
+        .leaflet-bar { border: none !important; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1) !important; }
+        .leaflet-bar a { background-color: var(--card) !important; color: var(--text) !important; border-bottom: 1px solid var(--border) !important; }
+    </style>
+</head>
+<body class="min-h-screen font-sans">
+
+    <div class="max-w-[1750px] mx-auto p-4 lg:p-6">
+        <!-- Tactical Header -->
+        <header class="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-8 gap-6 border-b border-slate-800/20 pb-8">
+            <div class="flex items-center gap-6">
+                <div class="p-4 bg-red-600 rounded-2xl shadow-2xl shadow-red-900/20 pulse">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" /></svg>
+                </div>
+                <div>
+                    <h1 class="text-4xl font-black tracking-tight flex items-center gap-3">
+                        GP <span class="text-red-600">CIT COMMAND</span>
+                        <span class="text-[10px] bg-red-600/20 text-red-500 border border-red-500/30 px-2 py-1 rounded uppercase tracking-widest font-bold">Tactical v4.5</span>
+                    </h1>
+                    <div class="flex items-center gap-3 mt-1">
+                        <p class="text-slate-500 font-bold flex items-center gap-2">
+                            <span id="current-date"></span> <span class="opacity-30">|</span> <span id="current-time" class="text-red-500 font-mono"></span>
+                        </p>
+                        <button onclick="toggleTheme()" class="ml-4 p-2 rounded-lg card-bg border border-slate-700/30 hover:scale-105 transition active:scale-95" title="Toggle Light/Dark Mode">
+                            <svg id="theme-icon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="flex flex-wrap gap-4 w-full xl:w-auto">
+                <div class="stat-card card-bg p-5 rounded-2xl flex-1 min-w-[160px]">
+                    <p class="text-[10px] uppercase text-slate-500 font-black tracking-widest mb-1">Total Logs</p>
+                    <p id="stat-count" class="text-3xl font-black">0</p>
+                </div>
+                <div class="stat-card card-bg p-5 rounded-2xl flex-1 min-w-[200px]">
+                    <p class="text-[10px] uppercase text-slate-500 font-black tracking-widest mb-1">Asset Value Loss</p>
+                    <p id="stat-value" class="text-3xl font-black text-emerald-500">R0</p>
+                </div>
+                <div class="flex gap-2 w-full sm:w-auto">
+                    <button onclick="exportToPDF()" class="flex-1 bg-red-600 hover:bg-red-700 text-white px-6 py-4 rounded-xl font-black shadow-lg transition flex items-center justify-center gap-2 uppercase text-xs tracking-widest">
+                        Download Report
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <!-- Left Sidebar -->
+            <div class="lg:col-span-3 space-y-6">
+                <!-- Weather & Tactical MET -->
+                <div id="weather-card" class="card-bg p-6 rounded-3xl relative overflow-hidden">
+                    <div class="flex justify-between items-center mb-4">
+                        <h3 class="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Local MET Status</h3>
+                        <div id="met-indicator" class="h-2 w-2 bg-emerald-500 rounded-full"></div>
+                    </div>
+                    <div id="weather-content" class="text-slate-400 text-xs italic">Awaiting Satellite...</div>
+                </div>
+
+                <!-- Input Form -->
+                <div class="card-bg p-6 rounded-3xl shadow-xl">
+                    <h2 class="text-sm font-black mb-6 uppercase tracking-[0.2em]">Log Intel</h2>
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-[9px] font-black text-slate-500 uppercase tracking-widest mb-2">Grid Reference</label>
+                            <input type="text" id="coords" placeholder="-26.xxx, 28.xxx" class="w-full input-bg rounded-xl p-3 text-sm font-mono text-red-500 outline-none transition focus:ring-1 focus:ring-red-500">
+                        </div>
+                        <div>
+                            <label class="block text-[9px] font-black text-slate-500 uppercase tracking-widest mb-2">Resolved Sector</label>
+                            <input type="text" id="resolved-address" readonly placeholder="Auto-fetching..." class="w-full input-bg opacity-70 rounded-xl p-3 text-[11px] font-bold outline-none italic cursor-not-allowed">
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-[9px] font-black text-slate-500 uppercase tracking-widest mb-2">Perpetrators</label>
+                                <input type="number" id="menCount" placeholder="0" class="w-full input-bg rounded-xl p-3 text-sm outline-none transition focus:ring-1 focus:ring-red-500">
+                            </div>
+                            <div>
+                                <label class="block text-[9px] font-black text-slate-500 uppercase tracking-widest mb-2">Value (ZAR)</label>
+                                <input type="number" id="amount" placeholder="0" class="w-full input-bg rounded-xl p-3 text-sm outline-none transition focus:ring-1 focus:ring-red-500">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-[9px] font-black text-slate-500 uppercase tracking-widest mb-2">Tactical Summary</label>
+                            <textarea id="notes" rows="3" placeholder="MO / Vehicle Intel..." class="w-full input-bg rounded-xl p-3 text-sm outline-none resize-none transition focus:ring-1 focus:ring-red-500"></textarea>
+                        </div>
+                        <button onclick="saveIncident()" class="w-full bg-red-600 hover:bg-red-700 text-white py-4 rounded-xl font-black uppercase tracking-widest text-xs transition-all active:scale-95 shadow-lg shadow-red-900/20">
+                            Commit to Database
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Strategic Filters -->
+                <div class="card-bg p-6 rounded-3xl">
+                    <h3 class="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-4">Strategic Filters</h3>
+                    <div class="space-y-2">
+                        <button onclick="applyFilter('all')" class="w-full text-left px-4 py-2 rounded-lg bg-red-600 text-white text-[10px] font-black uppercase tracking-widest">Show All</button>
+                        <button onclick="applyFilter('high-value')" class="w-full text-left px-4 py-2 rounded-lg input-bg hover:bg-slate-500/10 text-slate-400 text-[10px] font-black uppercase tracking-widest transition">Value > R2M</button>
+                        <button onclick="applyFilter('high-violence')" class="w-full text-left px-4 py-2 rounded-lg input-bg hover:bg-slate-500/10 text-slate-400 text-[10px] font-black uppercase tracking-widest transition">Personnel > 5</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Main Content Area -->
+            <div class="lg:col-span-9 space-y-6">
+                <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+                    <!-- Map Container -->
+                    <div class="xl:col-span-8 relative card-bg rounded-[32px] p-2 shadow-2xl overflow-hidden">
+                        <div id="map"></div>
+                        <div class="absolute top-6 right-6 z-[1000] flex flex-col gap-2">
+                            <button onclick="toggleHeatmap()" id="heatBtn" class="bg-red-600/90 backdrop-blur border border-red-500/30 p-3 rounded-xl shadow-lg font-black text-[10px] text-white hover:bg-red-700 transition uppercase tracking-widest">🔥 Heatmap: OFF</button>
+                            <button onclick="resetMapView()" class="card-bg backdrop-blur p-3 rounded-xl shadow-lg font-black text-[10px] hover:bg-red-500/10 transition uppercase tracking-widest">📍 Reset View</button>
+                        </div>
+                    </div>
+
+                    <!-- Side Stats & Analytics -->
+                    <div class="xl:col-span-4 space-y-6">
+                        <div class="card-bg rounded-[32px] p-6 shadow-sm flex flex-col h-full">
+                            <h3 class="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-6">Sector Trends</h3>
+                            <div class="flex-grow min-h-[180px]">
+                                <canvas id="lossChart"></canvas>
+                            </div>
+                            <div class="mt-6 pt-6 border-t border-slate-500/10">
+                                <div class="flex justify-between items-center mb-2">
+                                    <p class="text-[9px] font-black text-slate-500 uppercase">Operational Risk</p>
+                                    <span id="risk-percent" class="text-[10px] font-black text-red-500">0%</span>
+                                </div>
+                                <div class="h-2 w-full bg-slate-500/10 rounded-full overflow-hidden">
+                                    <div id="risk-bar" class="h-full bg-red-600 transition-all duration-1000 shadow-[0_0_10px_rgba(239,68,68,0.5)]" style="width: 0%"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="cluster-alert" class="hidden bg-red-900/10 p-6 rounded-[32px] border border-red-900/30">
+                            <div class="flex items-center gap-3 mb-2 text-red-500">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
+                                <h4 class="font-black text-xs uppercase tracking-widest">Hot Sector Detected</h4>
+                            </div>
+                            <p class="text-[10px] text-red-400 font-bold leading-tight">Current grid has high historical recidivism. Deploy response teams with caution.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Detailed Intelligence Table -->
+                <div class="card-bg rounded-[32px] shadow-sm overflow-hidden">
+                    <div class="p-6 border-b border-slate-500/10 flex flex-col md:flex-row justify-between items-center gap-6">
+                        <div>
+                            <h3 class="text-sm font-black uppercase tracking-[0.2em]">Operational Intelligence</h3>
+                            <p class="text-slate-500 text-[10px] font-bold mt-1 uppercase">Historical Analysis Engine</p>
+                        </div>
+                        <div class="relative w-full md:w-80">
+                            <input type="text" id="search" oninput="renderIncidents()" placeholder="Filter sector or MO..." class="w-full input-bg rounded-xl py-3 px-5 text-xs outline-none transition-all focus:ring-1 focus:ring-red-500">
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto incident-scroll">
+                        <table class="w-full text-left">
+                            <thead class="bg-slate-500/5 text-slate-500 font-black text-[9px] uppercase tracking-[0.2em]">
+                                <tr>
+                                    <th class="px-6 py-4">Grid & Sector</th>
+                                    <th class="px-6 py-4 text-center">Personnel</th>
+                                    <th class="px-6 py-4">Est. Loss</th>
+                                    <th class="px-6 py-4">Tactical Intelligence</th>
+                                    <th class="px-6 py-4 text-right">Ops</th>
+                                </tr>
+                            </thead>
+                            <tbody id="incident-list" class="divide-y divide-slate-500/10"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- JS Dependencies -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+
+    <script>
+        let map, markers = [], heatLayer, radiusCircle, showingHeat = false, lossChart, tileLayer;
+        let currentFilter = 'all';
+        let incidents = JSON.parse(localStorage.getItem('gautengTacticalData')) || [];
+        let isDarkMode = localStorage.getItem('tacticalTheme') !== 'light';
+
+        function initMap() {
+            if (typeof L === 'undefined') return;
+            map = L.map('map', { zoomControl: false }).setView([-26.15, 28.15], 11);
+            updateMapTiles();
+
+            setTimeout(() => { map.invalidateSize(); }, 200);
+            L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+            map.on('click', async (e) => {
+                const { lat, lng } = e.latlng;
+                document.getElementById('coords').value = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+                if (radiusCircle) map.removeLayer(radiusCircle);
+                radiusCircle = L.circle([lat, lng], {
+                    radius: 5000,
+                    color: '#ef4444',
+                    fillColor: '#ef4444',
+                    fillOpacity: 0.1,
+                    weight: 1,
+                    dashArray: '5, 10'
+                }).addTo(map);
+                await fetchAddress(lat, lng);
+            });
+
+            initChart();
+            renderIncidents();
+            fetchWeather();
+            updateClock();
+            setInterval(updateClock, 1000);
+            applyThemeClasses();
+        }
+
+        function toggleTheme() {
+            isDarkMode = !isDarkMode;
+            localStorage.setItem('tacticalTheme', isDarkMode ? 'dark' : 'light');
+            applyThemeClasses();
+            updateMapTiles();
+            if (lossChart) {
+                lossChart.options.scales.y.ticks.color = isDarkMode ? '#475569' : '#94a3b8';
+                lossChart.options.scales.y.grid.color = isDarkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+                lossChart.update();
+            }
+        }
+
+        function applyThemeClasses() {
+            const body = document.body;
+            const icon = document.getElementById('theme-icon');
+            if (isDarkMode) {
+                body.classList.remove('light-mode');
+                icon.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />';
+            } else {
+                body.classList.add('light-mode');
+                icon.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 9H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />';
+            }
+        }
+
+        function updateMapTiles() {
+            if (tileLayer) map.removeLayer(tileLayer);
+            
+            const url = isDarkMode 
+                ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+                : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+            
+            tileLayer = L.tileLayer(url, {
+                attribution: '&copy; OpenStreetMap &copy; CARTO'
+            }).addTo(map);
+        }
+
+        async function fetchAddress(lat, lng) {
+            const el = document.getElementById('resolved-address');
+            el.value = "Scanning sector...";
+            try {
+                const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18`);
+                const data = await res.json();
+                el.value = data.display_name ? data.display_name.split(',').slice(0, 3).join(',') : "Unmapped Sector";
+            } catch (e) { el.value = "Offline Search"; }
+        }
+
+        function initChart() {
+            const ctx = document.getElementById('lossChart').getContext('2d');
+            if (lossChart) lossChart.destroy();
+            lossChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'ZAR Loss (M)',
+                        data: [],
+                        borderColor: '#ef4444',
+                        backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                        borderWidth: 3,
+                        fill: true,
+                        tension: 0.4,
+                        pointRadius: 2,
+                        pointBackgroundColor: '#ef4444'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { display: false },
+                        y: { 
+                            beginAtZero: true,
+                            grid: { color: isDarkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)' },
+                            ticks: { font: { size: 9, weight: 'bold' }, color: isDarkMode ? '#475569' : '#94a3b8' }
+                        }
+                    }
+                }
+            });
+        }
+
+        function applyFilter(filter) {
+            currentFilter = filter;
+            renderIncidents();
+        }
+
+        function saveIncident() {
+            const coords = document.getElementById('coords').value;
+            const amount = document.getElementById('amount').value;
+            if (!coords || !amount) return;
+
+            const inc = {
+                id: Date.now(),
+                coords,
+                address: document.getElementById('resolved-address').value || "Sector Unknown",
+                men: parseInt(document.getElementById('menCount').value) || 0,
+                amount: parseFloat(amount),
+                notes: document.getElementById('notes').value,
+                timestamp: new Date().toLocaleString()
+            };
+
+            incidents.unshift(inc);
+            localStorage.setItem('gautengTacticalData', JSON.stringify(incidents));
+            ['coords','resolved-address','menCount','amount','notes'].forEach(id => document.getElementById(id).value = '');
+            renderIncidents();
+        }
+
+        function renderIncidents() {
+            const list = document.getElementById('incident-list');
+            const query = document.getElementById('search')?.value.toLowerCase() || '';
+            list.innerHTML = '';
+            
+            markers.forEach(m => map.removeLayer(m));
+            markers = [];
+
+            let total = 0, count = 0;
+            const filtered = incidents.filter(inc => {
+                const searchMatch = inc.notes.toLowerCase().includes(query) || inc.address.toLowerCase().includes(query);
+                let filterMatch = true;
+                if (currentFilter === 'high-value') filterMatch = inc.amount >= 2000000;
+                if (currentFilter === 'high-violence') filterMatch = inc.men >= 5;
+                return searchMatch && filterMatch;
+            });
+
+            filtered.forEach(inc => {
+                count++;
+                total += inc.amount;
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-red-500/5 transition-colors cursor-pointer group";
+                tr.onclick = () => map.flyTo(inc.coords.split(',').map(Number), 15);
+                tr.innerHTML = `
+                    <td class="px-6 py-4">
+                        <div class="font-mono text-[9px] text-red-500 font-black">${inc.coords}</div>
+                        <div class="text-[10px] font-black leading-tight mt-1 opacity-80">${inc.address}</div>
+                    </td>
+                    <td class="px-6 py-4 font-black text-center text-xs opacity-60">${inc.men}</td>
+                    <td class="px-6 py-4 text-emerald-500 font-black text-xs">R ${inc.amount.toLocaleString()}</td>
+                    <td class="px-6 py-4 text-[10px] font-bold max-w-sm truncate opacity-50">${inc.notes}</td>
+                    <td class="px-6 py-4 text-right">
+                        <button onclick="event.stopPropagation(); deleteIncident(${inc.id})" class="text-slate-400 hover:text-red-500 transition font-black text-[9px] uppercase tracking-widest opacity-0 group-hover:opacity-100">Delete</button>
+                    </td>
+                `;
+                list.appendChild(tr);
+
+                const marker = L.circleMarker(inc.coords.split(',').map(Number), {
+                    radius: inc.amount > 2000000 ? 15 : 10,
+                    fillColor: "#ef4444", color: "#ffffff", weight: 1, opacity: 1, fillOpacity: 0.8
+                }).bindPopup(`<div class="p-1 font-black text-[10px] text-slate-800">R ${inc.amount.toLocaleString()}<br><span class="text-slate-400 uppercase">${inc.address}</span></div>`);
+                
+                if (!showingHeat) marker.addTo(map);
+                markers.push(marker);
+            });
+
+            document.getElementById('stat-count').innerText = count;
+            document.getElementById('stat-value').innerText = 'R ' + (total / 1000000).toFixed(1) + 'M';
+            updateDashboardAnalytics();
+        }
+
+        function updateDashboardAnalytics() {
+            if (!lossChart) return;
+            const history = [...incidents].slice(0, 10).reverse();
+            lossChart.data.labels = history.map(h => h.timestamp.split(',')[0]);
+            lossChart.data.datasets[0].data = history.map(h => h.amount / 1000000);
+            lossChart.update();
+
+            const risk = Math.min(incidents.length * 8, 100);
+            document.getElementById('risk-bar').style.width = risk + '%';
+            document.getElementById('risk-percent').innerText = risk + '%';
+            
+            const clusterAlert = document.getElementById('cluster-alert');
+            if (incidents.length > 5) clusterAlert.classList.remove('hidden');
+            else clusterAlert.classList.add('hidden');
+        }
+
+        function toggleHeatmap() {
+            showingHeat = !showingHeat;
+            const btn = document.getElementById('heatBtn');
+            btn.innerText = `🔥 Heatmap: ${showingHeat ? 'ON' : 'OFF'}`;
+            if (showingHeat) {
+                const heatData = incidents.map(i => [...i.coords.split(',').map(Number), 1]);
+                heatLayer = L.heatLayer(heatData, { radius: 25, blur: 15, maxZoom: 15 }).addTo(map);
+                markers.forEach(m => map.removeLayer(m));
+            } else {
+                if (heatLayer) map.removeLayer(heatLayer);
+                markers.forEach(m => m.addTo(map));
+            }
+        }
+
+        function resetMapView() {
+            map.flyTo([-26.15, 28.15], 11);
+            if (radiusCircle) map.removeLayer(radiusCircle);
+        }
+
+        function deleteIncident(id) {
+            incidents = incidents.filter(i => i.id !== id);
+            localStorage.setItem('gautengTacticalData', JSON.stringify(incidents));
+            renderIncidents();
+        }
+
+        function updateClock() {
+            const now = new Date();
+            document.getElementById('current-time').innerText = now.toLocaleTimeString('en-ZA', { hour12: false });
+            document.getElementById('current-date').innerText = now.toLocaleDateString('en-ZA', { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase();
+        }
+
+        async function fetchWeather() {
+            try {
+                const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=-26.20&longitude=28.04&current_weather=true`);
+                const data = await res.json();
+                const { temperature, weathercode } = data.current_weather;
+                const status = weathercode < 3 ? 'OPTIMAL' : 'ADVERSE';
+                const indicator = document.getElementById('met-indicator');
+                indicator.className = `h-2 w-2 rounded-full ${status === 'OPTIMAL' ? 'bg-emerald-500' : 'bg-red-500'}`;
+                document.getElementById('weather-content').innerHTML = `
+                    <div class="flex items-baseline gap-2">
+                        <span class="text-3xl font-black">${Math.round(temperature)}°C</span>
+                        <span class="text-[9px] font-black ${status === 'OPTIMAL' ? 'text-emerald-500' : 'text-red-500'}">${status} OPS</span>
+                    </div>
+                    <p class="mt-2 text-[9px] text-slate-500 font-bold uppercase tracking-widest">Visibility: High | Wind: 12km/h SE</p>
+                `;
+            } catch (e) {}
+        }
+
+        function exportToPDF() {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            doc.setFillColor(15, 23, 42); 
+            doc.rect(0, 0, 210, 30, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFontSize(16);
+            doc.text("GAUTENG CIT TACTICAL INTEL REPORT", 14, 20);
+            doc.autoTable({
+                head: [['Grid/Sector', 'Units', 'Asset Value', 'Intel']],
+                body: incidents.map(i => [i.address, i.men, `R${i.amount.toLocaleString()}`, i.notes]),
+                startY: 40,
+                styles: { fontSize: 7 },
+                headStyles: { fillColor: [220, 38, 38] }
+            });
+            doc.save(`Tactical_Report_${Date.now()}.pdf`);
+        }
+
+        window.addEventListener('load', initMap);
+    </script>
+</body>
+</html>
